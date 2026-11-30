@@ -32,8 +32,8 @@ func setSetting(_ key: String, _ value: Any) {
 }
 // 켜져 있는 펫들의 세션 파일
 func sessionFiles() -> [URL] { ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { safe($0.lastPathComponent) } }
+// 아래 둘은 판(Bar, Card)이 쓴다. 그림만 뽑을 때(--gallery)와 selftest 가 앱이 뜨기 전에 쓰므로 맨 위에 둔다
 var portraits: [String: NSImage] = [:]              // 잘라 둔 얼굴 그림 (portrait)
-// 위아래 둘은 판(Bar, Card)이 쓴다. 그림만 뽑을 때(--gallery)와 selftest 가 앱이 뜨기 전에 쓰므로 맨 위에 둔다
 let stateDots: [String: NSColor] = ["waiting": .systemOrange, "working": .systemBlue, "done": .systemGreen]
 
 // 세션 id 를 파일 이름이나 URL 에 쓰기 전에 걸러낸다.
@@ -310,6 +310,9 @@ final class Sessions: NSObject {
     var names: [String: String] = [:]     // 자르지 않은 세션 이름. 판과 띄운 창의 목록이 쓴다
     var gone: [String: Int] = [:]         // 데스크톱 세션 파일이 연달아 안 보인 횟수
     var transcripts: [String: (path: String, at: Date, title: String?)] = [:]   // 터미널 세션의 기록 파일과 거기서 읽어 둔 제목
+    var front: (app: String?, since: Date) = (nil, .distantPast)   // 지금 맨 앞에 있는 앱과 그 앱이 앞으로 온 시각
+    var desktop: [URL: (at: Date, title: String?, focused: Date, archived: Bool)] = [:]   // 읽어 둔 데스크톱 세션 파일. 파일이 바뀌면 다시 읽는다
+    var deskFiles: [URL] = []             // 지난번에 읽어 둔 Claude Desktop 세션 파일 목록
 
     // 터미널(CLI) 세션의 제목. Claude Code 는 세션 기록(~/.claude/projects/<폴더>/<세션 id>.jsonl)에 /rename 으로 붙인 이름(custom-title)과
     // 스스로 붙인 이름(ai-title)을 한 줄씩 적어 둔다. 문서에 없는 형식이다 (2.1.301 에서 확인). 못 읽으면 이름표는 폴더 이름이 된다.
@@ -338,18 +341,16 @@ final class Sessions: NSObject {
         transcripts[id] = (t.path, at, title)
         return title
     }
-    var front: (app: String?, since: Date) = (nil, .distantPast)   // 지금 맨 앞에 있는 앱과 그 앱이 앞으로 온 시각
-    var desktop: [URL: (at: Date, title: String?, focused: Date, archived: Bool)] = [:]   // 읽어 둔 데스크톱 세션 파일. 파일이 바뀌면 다시 읽는다
 
     // 데스크톱 세션 파일은 수백 KB 라서 바뀌었을 때만 다시 읽는다.
     func readDesktop(_ u: URL) -> (title: String?, focused: Date, archived: Bool)? {
         let at = modified(u)
         if let c = desktop[u], c.at == at { return (c.title, c.focused, c.archived) }
         guard let d = try? Data(contentsOf: u), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
+        let title = j["title"] as? String, archived = j["isArchived"] as? Bool ?? false
         let focused = (j["lastFocusedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .distantPast
-        let archived = j["isArchived"] as? Bool ?? false
-        desktop[u] = (at, j["title"] as? String, focused, archived)
-        return (j["title"] as? String, focused, archived)
+        desktop[u] = (at, title, focused, archived)
+        return (title, focused, archived)
     }
 
     // 가장 최근에 연 세션의 파일. 세션을 열면 그 파일이 다시 쓰이므로, 최근에 바뀐 파일부터 보면 몇 개 안에 끝난다.
@@ -396,7 +397,6 @@ final class Sessions: NSObject {
     // 2초마다: 세션 제목을 가져오고, 끝난 세션을 Claude Desktop에서 열어 봤으면 확인한 것으로 처리한다.
     // 세션을 보관했거나 지웠으면 펫을 끄고 세션 파일을 지운다. 그래야 데이터 폴더에 끝난 세션의 파일이 쌓이지 않는다.
     // 보관 표시(isArchived)도 문서에 없는 값이다 (4.23118.1 에서 확인).
-    var deskFiles: [URL] = []             // 지난번에 읽어 둔 Claude Desktop 세션 파일 목록
     @objc func watchDesktop() {
         // 세 겹 폴더를 읽는 데 10ms 넘게 걸려서 뒤쪽 스레드에서 읽고, 이번에는 지난번(2초 전) 목록을 쓴다
         let files = deskFiles
@@ -469,14 +469,17 @@ func appIcon(_ side: CGFloat) -> NSImage {
     }
 }
 
-// 펫 우클릭 판: 머리말(얼굴, 이름, 상태), 종류, 무늬, 컬러, 색 섞기, 이 펫 끄기. 메뉴 막대 판과 같은 모양으로 그린다
-// 띄운 창이 다른 데스크탑에 있으면 앱을 앞으로 가져오지 않는다. 가져오면 macOS 가 그 데스크탑으로 화면을 넘긴다
-// 그동안에는 스위치와 슬라이더가 회색으로 그려지지만 눌린다
+// 띄운 창이 다른 데스크탑에 있는지. 그렇다면 판을 열 때 앱을 앞으로 가져오지 않는다. 가져오면 macOS 가 그 데스크탑으로 화면을 넘긴다
+// 그동안에는 스위치와 슬라이더가 회색으로 그려지지만 눌린다. 펫 앱의 창 가운데 제목 막대가 있는 것은 띄운 창뿐이다
 var windowElsewhere: Bool { NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !$0.isOnActiveSpace } }
 
+// 펫 우클릭 판: 머리말(얼굴, 이름, 상태), 종류, 무늬, 컬러, 색 섞기, 이 펫 끄기. 메뉴 막대 판과 같은 모양으로 그린다
 final class Card: NSObject, NSPopoverDelegate {
     let pop = NSPopover()
-    var id = ""
+    let box = NSView()                // 판의 틀. 내용만 갈아 끼운다 (put)
+    var id = ""                       // 판이 열려 있는 펫의 세션 id
+    weak var held: PetView?           // 판이 열려 있는 동안 멈춰 둔 펫
+    var watchers: [Any] = []          // 판 밖을 누르는지 지켜보는 것들 (watch)
 
     // 판을 그 펫의 지금 상태로 만든다. 무늬는 그 종류가 쓰는 것만 그 종류의 얼굴로 보여 준다
     func view(for r: Row) -> NSView {
@@ -558,7 +561,6 @@ final class Card: NSObject, NSPopoverDelegate {
     }()
 
     // 판 밖을 누르면 닫는다. 펫 앱은 Dock 에 없는 앱이라 판이 알아서 닫히지 않을 때가 있어서 직접 지켜본다
-    var watchers: [Any] = []
     func watch() {
         unwatch()
         let downs: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
@@ -569,14 +571,12 @@ final class Card: NSObject, NSPopoverDelegate {
         }) { watchers.append(l) }
     }
     func unwatch() { watchers.forEach(NSEvent.removeMonitor); watchers = [] }
-    weak var held: PetView?           // 판이 열려 있는 동안 멈춰 둔 펫
     func popoverDidClose(_ n: Notification) { if !pop.isShown { unwatch(); held?.paused = false; held = nil } }
 
     // 이 펫의 지금 모습을 세션 파일에서 바로 읽는다. 다음 sync 를 기다리지 않아서 누르자마자 판이 바뀐다
     func current() -> Row? { file(id).flatMap(readSession).map { bar.row(id, $0) } }
     func reload() { bar.catchUp(); if pop.isShown, let r = current() { put(r) } }
     // 판의 틀(box)은 그대로 두고 내용만 갈아 끼운다. 판에 얹은 뷰를 통째로 바꾸면 판이 쪼그라든 채로 남는다
-    let box = NSView()
     func put(_ r: Row) {
         box.subviews.forEach { $0.removeFromSuperview() }
         let v = view(for: r)
@@ -589,8 +589,6 @@ final class Card: NSObject, NSPopoverDelegate {
     @objc func dismiss() { petOff(id); pop.close(); bar.catchUp() }
 }
 
-// 메뉴 막대 아이콘. 누르면 판이 열린다: 세션 목록, 모으기·색 섞기, 날지 않기·모두 숨기기·랜덤, 투명도·크기.
-// 투명도, 크기, 날지 않기는 settings.plist 에 남기고, 숨김은 남기지 않는다. 펫이 하나도 없으면 앱이 끝나므로 아이콘도 사라진다.
 // 판의 세션 한 줄. since 는 지금 상태가 된 시각이고, host 는 눌렀을 때 열 곳이다 (세션 파일 셋째 줄)
 struct Row { var id, name, state: String, since: Date, kind, look: String, host: String    // look 은 세션 파일의 색 줄 (무늬 이름이나 색상환 위치)
     var coat: String { Double(look) == nil ? look : "" }
@@ -704,6 +702,8 @@ final class Listing: NSObject {
     @objc func turnOff(_ b: NSButton) { if let id = b.identifier?.rawValue { petOff(id); owner.catchUp() } }
 }
 
+// 메뉴 막대 아이콘. 누르면 판이 열린다: 세션 목록, 모으기·색 섞기, 날지 않기·모두 숨기기·자동 켜기·랜덤, 투명도·크기.
+// 설정은 settings.plist 에 남기고, 숨김만 남기지 않는다. 펫이 하나도 없으면 앱이 끝나므로 아이콘도 사라진다.
 final class Bar: NSObject, NSWindowDelegate, NSMenuDelegate {
     lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var sliders: [(view: NSSlider, now: () -> Double, text: NSTextField, say: () -> String)] = []   // 슬라이더, 지금 값, 값을 적는 글자
@@ -786,9 +786,7 @@ final class Bar: NSObject, NSWindowDelegate, NSMenuDelegate {
     }()
 
     // 떠 있는 펫을 판에 올릴 줄로 바꾼다. 지난 시간은 세션 파일이 마지막으로 바뀐 시각부터 센다
-    func rows() -> [Row] {
-        sessions.shown.map { row($0, $1) }
-    }
+    func rows() -> [Row] { sessions.shown.map { row($0, $1) } }
     func row(_ id: String, _ l: [String]) -> Row {
         Row(id: id, name: sessions.names[id] ?? "", state: l[0], since: file(id).map(modified) ?? Date(),
             kind: l[5].isEmpty ? defaultKind : l[5], look: l[3], host: l[2])
@@ -844,7 +842,6 @@ final class Bar: NSObject, NSWindowDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(floatResized), name: NSWindow.didEndLiveResizeNotification, object: w)
         return w
     }()
-    // 옮기거나 크기를 바꾼 뒤의 자리와 크기를 남긴다
     // 높이를 위아래 몫 + 줄 수로 맞춘 창. 목록 아래에 반쯤 잘린 줄이나 남는 여백이 안 생긴다. 윗변은 제자리에 둔다
     func wholeRows(_ r: NSRect) -> NSRect {
         let h = floatPad + max(1, ((r.height - floatPad) / float.rowHeight).rounded()) * float.rowHeight
@@ -852,6 +849,7 @@ final class Bar: NSObject, NSWindowDelegate, NSMenuDelegate {
     }
     // 끄는 동안에는 높이가 그대로 따라오고, 놓으면 가까운 줄 수로 맞춘 뒤 한 번 저장한다 (저장할 때마다 설정 파일을 통째로 다시 쓴다)
     @objc func floatResized() { floatWin.setFrame(wholeRows(floatWin.frame), display: true, animate: true); floatMoved() }
+    // 옮기거나 크기를 바꾼 뒤의 자리와 크기를 남긴다
     @objc func floatMoved() { guard floating else { return }; let f = floatWin.frame; setSetting("floatFrame", [f.minX, f.minY, f.width, f.height].map { Double($0) }) }
     func windowShouldClose(_ w: NSWindow) -> Bool { toggleFloat(); return false }   // 빨강 버튼은 창을 없애지 않고 띄우기를 끈다
     // 고정하면 다른 창 위에 뜨고 데스크탑을 넘겨도 따라온다. 풀면 일반 창으로 돌아가 지금 데스크탑에 남는다

@@ -100,7 +100,7 @@ let actions: [String: Action] = [
     "land":  Action(frames: ["land_1", "land_2"], next: [("idle", 70), ("dizzy", 30)]),   // 납작해지면서 발 옆으로 먼지가 퍼진다
     "dizzy": Action(frames: ["dizzy_0", "dizzy_1"], loops: 3...5, next: [("idle", 100)]),
     "held":  Action(frames: ["held_0", "held_1"], air: true, next: [("held", 100)]),   // 마우스로 잡고 있는 동안
-    // 아래 셋은 mood 로만 들어간다 (Claude 버전)
+    // 아래 넷은 mood 로만 들어간다 (세션 상태를 따라 Pet.start 가 고른다)
     "work":  Action(frames: ["work_0", "work_1"], loops: 20...50, next: [("idle", 100)]),
     "rush":  Action(frames: ["run_0", "run_1"], v: 14, loops: 3...6, next: [("idle", 70), ("~idle", 30)], onEdge: "~rush", onCliff: "~rush"),
     "cheer": Action(frames: ["cheer_0", "cheer_1", "cheer_2", "cheer_3", "cheer_4", "cheer_5", "cheer_6", "cheer_7"], loops: 2...2, next: [("idle", 100)]),
@@ -420,12 +420,10 @@ let doorLooks: [String: Look] = {
     }
     return l
 }()
-// 강아지의 보는 쪽 귀 끝을 바깥으로 미는 프레임 (Look.flick). 망치를 내리칠 때 귀 위는 그대로 두고 아래만 한 칸 벌린다
-let dogFlick: [String: Int] = ["work_1": 1]
 // 강아지는 귀가 옆으로 늘어져서 같은 각도로는 모양이 안 나온다. 망치질과 오르기의 귀 각도(ears, sway)는 따로 정한다.
 // 망치질·달리기·구르기에서는 프레임마다 귀를 들었다 붙여서 팔딱이게 한다. 망치는 내리칠 때, 달릴 때는 몸이 내려오는 프레임에서 귀가 들린다
 let dogEars: [String: (CGFloat, CGFloat)] = [
-    "work_0": (5, 6), "work_1": (9, 14),          // 망치: 왼쪽 귀는 162도 그대로 두고(끝만 dogFlick 으로 민다), 오른쪽 귀는 150도에서 134도로 든다
+    "work_0": (5, 6), "work_1": (9, 14),          // 망치: 왼쪽 귀는 162도 그대로 두고(끝만 Look.flick 으로 민다), 오른쪽 귀는 150도에서 134도로 든다
     "climb_0": (8, 12), "climb_1": (8, -12),
     "run_0": (9, 6), "run_1": (2, 0),             // 내려올 때 귀를 들고(122도·116도) 올라갈 때 조금만 내린다(128도·136도). 더 내리면 물방울 귀가 몸 위에 얹혀서 네모로 보인다
     "roll_0": (6, 0), "roll_1": (-4, 0), "roll_2": (6, 0), "roll_3": (-4, 0),
@@ -473,9 +471,9 @@ let coats: [(en: String, ko: String, kinds: [String])] = [
 ]
 // 그 종류가 쓸 수 있는 색인지
 func wears(_ kind: String, _ coat: (en: String, ko: String, kinds: [String])) -> Bool { coat.kinds.isEmpty || coat.kinds.contains(kind) }
-// 얼룩으로 묶기 전에 쓰던 이름. 세션 파일에 남아 있을 수 있어서 얼룩으로 읽는다
 // 컬러 줄의 흰색은 색 줄에 plain 으로 적는다. 무늬 줄의 흰색(white)에서 분홍 볼만 뺀 것이고, 이름으로 고르는 색은 아니다
 let creamHue = 0.19                   // 크림의 색상환 위치(0~1). 컬러 줄의 크림은 이 색상환 색이고, 무늬 줄의 크림(cream)은 여기에 살구 볼을 얹는다
+// 얼룩으로 묶기 전에 쓰던 이름. 세션 파일에 남아 있을 수 있어서 얼룩으로 읽는다
 let coatAlias = ["calico": "patch", "삼색": "patch", "dutch": "patch", "더치": "patch"]
 let defaultKind = "bunny"            // 종류를 정하지 않은 펫이 쓰는 종류
 let pink = NSColor(srgbRed: 1, green: 0.64, blue: 0.70, alpha: 1)
@@ -521,10 +519,6 @@ func cellLine(_ a: NSPoint, _ b: NSPoint, _ c: NSColor) {                       
         NSRect(x: floor((a.x + (b.x - a.x) * t) / 4) * 4, y: floor((a.y + (b.y - a.y) * t) / 4) * 4, width: 4, height: 4).fill()
     }
 }
-func stroke(_ pts: [NSPoint], _ c: NSColor, _ width: CGFloat) {
-    let p = NSBezierPath(); p.move(to: pts[0]); pts.dropFirst().forEach(p.line(to:))
-    p.lineWidth = width; c.setStroke(); p.stroke()
-}
 
 // 몸 색의 밝기와 채도. 색 밝기를 고르는 메뉴가 있었는데, 단계끼리 차이가 작아서 가장 밝은 단계 하나로 고정했다.
 // base 는 색을 정한 펫의 털, 그늘, 테두리, 강아지 귀 순서의 (밝기, 채도)다.
@@ -546,7 +540,7 @@ func pastel(_ role: Int, _ h: Double) -> NSColor {
 func drawn(_ name: String, hue: CGFloat? = nil, kind: String = defaultKind, coat: String = "") -> NSImage {
     var k = looks[name] ?? Look()
     if kind == "dog", let e = dogEars[name] { (k.ears, k.sway) = e }
-    if kind == "dog" { k.flick = dogFlick[name] ?? 0 }
+    if kind == "dog", name == "work_1" { k.flick = 1 }   // 망치를 내리칠 때 보는 쪽 귀의 위는 그대로 두고 아래만 한 칸 벌린다
     return NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
         func turned(_ angle: CGFloat, about c: NSPoint) {   // 몸 가운데를 축으로 돌린다
             guard angle != 0 else { return }
@@ -570,7 +564,8 @@ func drawn(_ name: String, hue: CGFloat? = nil, kind: String = defaultKind, coat
 }
 
 // 도형을 grid x grid 칸에 계단지게 그린 뒤 원래 크기로 키워서 도트 그림처럼 만든다.
-func pixelated(grid: Int = 30, _ paint: () -> Void) {
+func pixelated(_ paint: () -> Void) {
+    let grid = 30
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: grid, pixelsHigh: grid, bitsPerSample: 8, samplesPerPixel: 4,
                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
           let small = NSGraphicsContext(bitmapImageRep: rep), let outer = NSGraphicsContext.current else { return }
@@ -585,8 +580,8 @@ func pixelated(grid: Int = 30, _ paint: () -> Void) {
 
 // 도형을 따로 찍어서 칠해진 칸의 번호를 얻는다. 번호는 그림 칸의 왼쪽 아래가 (0, 0)이고, 그림 칸 밖으로 pad 칸까지 담는다.
 // 찍힌 칸을 고친 다음에 그리고 싶을 때 쓴다
-func cellsOf(pad: Int = 15, _ paint: () -> Void) -> Set<[Int]> {
-    let n = 30 + pad * 2
+func cellsOf(_ paint: () -> Void) -> Set<[Int]> {
+    let pad = 15, n = 30 + pad * 2
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n, bitsPerSample: 8, samplesPerPixel: 4,
                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
           let scratch = NSGraphicsContext(bitmapImageRep: rep), let outer = NSGraphicsContext.current else { return [] }

@@ -24,7 +24,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 EOF
 "$BIN" --selftest
 
-# 코드로 그리는 펫의 모든 프레임을 종류마다 한 장(gallery/<종류>.png)으로 뽑는다. 어떤 종류와 자세가 있는지 폴더에서 볼 수 있다.
+# README 에 넣는 그림과 GIF 를 펫을 그리는 코드에서 다시 뽑는다 (Sources/gallery.swift 에 목록이 있다).
 # 평소 빌드에서는 뽑지 않는다. 뽑을 때마다 추적 중인 파일이 바뀌기 때문이다.
 if [ "$1" = gallery ]; then
     rm -rf gallery
