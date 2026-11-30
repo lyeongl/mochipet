@@ -20,14 +20,16 @@
 
 ## Features
 
-- **Session state at a glance**: the pet hammers while Claude is working, shows a `!` while a permission request is pending, and jumps under falling confetti when the turn ends.
+- **Session state at a glance**: the pet hammers while Claude is working, shows a `!` while a permission request is pending, and jumps under falling confetti when the turn ends. It keeps celebrating until you click it or look at that session.
 - **Jump to the session**: click the pet to switch to its session.
-- **One pet per session**: each session where you run `/pet on` gets a pet with a name tag above its head.
+- **One pet per session**: each session where you run `/pet on` gets a pet. Its name tag shows when you hover over it, and while it waits or celebrates. The pet leaves when the session ends, or when you archive or delete the session in Claude Desktop.
 - **Three pixel-art pets**: a bunny, a dog, and a cat, each in several patterns and colors.
-- **Plays on its own**: when idle, it walks, naps, fishes, rides a balloon, and more.
-- **Menu bar controls**: change opacity and size, keep pets on the ground, or hide them all.
+- **Plays on its own**: when idle, it walks, naps, fishes, rides a balloon, and more. It climbs your windows and stands on top of them, and pets bump into each other.
+- **Pick it up**: drag a pet with the mouse and drop it anywhere.
+- **Right-click a pet**: change its kind, pattern, or color, shuffle the color, or turn it off.
+- **Menu bar controls**: the paw icon lists every session with its state, and a click on a row jumps to that session. From there you gather all pets onto the current screen, shuffle every color, choose whether random colors come from patterns or colors, change opacity and size, keep pets on the ground, or hide them all.
 - **Auto-on**: turn on "Auto-on" in the menu bar, and a pet appears when you send the first prompt in a session, without `/pet on`. A session you turned off with `/pet off` stays off.
-- **Floating session list**: pop the session list out of the menu bar into a small window of its own. It behaves like any other window: it goes behind other windows and shows up in Mission Control.
+- **Floating session list**: pop the session list out of the menu bar into a small window of its own. It behaves like any other window: it goes behind other windows and shows up in Mission Control. Click the pin to keep it above other windows and on every desktop. It remembers its position and size.
 
 ## Install
 
@@ -44,6 +46,7 @@ claude plugin install mochipet --marketplace lyeongl/mochipet
 
 - `/pet on` works from the next session you open. The first run takes 10–20 seconds while the pet app builds.
 - The plugin includes five hooks and the `/pet` skill. Your `~/.claude/settings.json` is left untouched.
+- Menus are in Korean when Korean is your Mac's first language, and in English otherwise.
 
 ### Update
 
@@ -56,6 +59,7 @@ After updating, follow these steps.
 1. Quit Claude Desktop completely (`Cmd+Q`) and open it again. In a terminal, exit `claude` and run it again. Sessions that were already open keep using the old version until they restart.
 2. Run `/pet on` in any session. The pet app starts in the new version and a paw icon appears in the menu bar.
 3. To use Auto-on, click the paw icon and turn on "Auto-on". The switch stays on, and from the next update you can skip step 2: the pet turns on at the first prompt.
+4. If you use pets from a terminal, grant the Accessibility permission again. The update rebuilds the pet app, and macOS treats the rebuilt app as a new one.
 
 ### Uninstall
 
@@ -129,6 +133,22 @@ Type these in a Claude session.
 ### Colors
 
 ![A bunny, dog, and cat in every color. Patterns on top, colors below](gallery/colors.png)
+
+## Development
+
+Every picture is drawn in code (`Sources/Pet.swift`), so the repository has no sprite files.
+
+```bash
+./build.sh
+```
+
+Builds `MochiPet.app` and runs the self-test. It prints `selftest ok` when the test passes.
+
+```bash
+./build.sh gallery
+```
+
+Builds, then regenerates the pictures and GIFs in `gallery/` from the same drawing code. Run it after you change how a pet or a panel looks.
 
 ## License
 

@@ -1,6 +1,6 @@
 {
   "name": "mochipet",
-  "description": "MochiPet: a desktop pet for Code sessions in Claude Desktop (macOS)",
+  "description": "MochiPet: a desktop pet for Claude Code sessions, in a terminal or Claude Desktop (macOS)",
   "owner": {
     "name": "lyeongl"
   },
@@ -8,7 +8,7 @@
     {
       "name": "mochipet",
       "source": "./",
-      "description": "A desktop pet for Code sessions in Claude Desktop (macOS)"
+      "description": "A desktop pet for Claude Code sessions, in a terminal or Claude Desktop (macOS)"
     }
   ]
 }
