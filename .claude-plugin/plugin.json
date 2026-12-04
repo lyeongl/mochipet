@@ -1,6 +1,6 @@
 {
   "name": "mochipet",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "description": "A desktop pet for Claude Code sessions, in a terminal or Claude Desktop (macOS)",
   "author": {
     "name": "lyeongl"
