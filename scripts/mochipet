@@ -5,6 +5,11 @@ BIN="$ROOT/MochiPet.app/Contents/MacOS/MochiPet"
 # 삭제된 플러그인이면 아무것도 하지 않는다. Claude Code 는 플러그인을 지울 때 이 표시를 남기고 폴더는 14일 뒤에 지운다.
 # 그 사이에 열려 있던 세션이 펫을 다시 켜면 지워진 데이터 폴더에 파일이 다시 생기므로 여기서 막는다
 if [ -e "$ROOT/.orphaned_at" ]; then
+    # 업데이트로 밀려난 버전에도 같은 표시가 붙는다. 표시 없는 버전이 옆 폴더에 있으면 그쪽으로 넘긴다.
+    # 넘기지 않으면 업데이트 전에 열려 있던 세션은 다시 시작할 때까지 펫 상태가 멈춘다
+    for NEW in "$ROOT"/../*/scripts/mochipet; do
+        [ -x "$NEW" ] && [ ! -e "${NEW%/scripts/mochipet}/.orphaned_at" ] && exec "$NEW" "$@"
+    done
     [ "$1" = --hook ] || echo "MochiPet was uninstalled, so the pet can't start. Install the plugin again to use it."
     exit 0
 fi
