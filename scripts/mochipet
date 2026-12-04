@@ -7,11 +7,16 @@ BIN="$ROOT/MochiPet.app/Contents/MacOS/MochiPet"
 if [ -e "$ROOT/.orphaned_at" ]; then
     # 업데이트로 밀려난 버전에도 같은 표시가 붙는다. 표시 없는 버전이 옆 폴더에 있으면 그쪽으로 넘긴다.
     # 넘기지 않으면 업데이트 전에 열려 있던 세션은 다시 시작할 때까지 펫 상태가 멈춘다
+    LIVE=
     for NEW in "$ROOT"/../*/scripts/mochipet; do
-        [ -x "$NEW" ] && [ ! -e "${NEW%/scripts/mochipet}/.orphaned_at" ] && exec "$NEW" "$@"
+        [ -x "$NEW" ] && [ ! -e "${NEW%/scripts/mochipet}/.orphaned_at" ] && LIVE="${NEW%/scripts/mochipet}"
     done
-    [ "$1" = --hook ] || echo "MochiPet was uninstalled, so the pet can't start. Install the plugin again to use it."
-    exit 0
+    if [ -z "$LIVE" ]; then
+        [ "$1" = --hook ] || echo "MochiPet was uninstalled, so the pet can't start. Install the plugin again to use it."
+        exit 0
+    fi
+    # 새 버전이 아직 빌드 전이면 훅은 이 버전의 실행 파일로 돌린다. 훅은 빌드를 기다리지 않아서, 넘기면 /pet on 을 할 때까지 상태가 버려진다
+    [ "$1" = --hook ] && [ ! -x "$LIVE/MochiPet.app/Contents/MacOS/MochiPet" ] || exec "$LIVE/scripts/mochipet" "$@"
 fi
 if [ ! -x "$BIN" ]; then
     [ "$1" = --hook ] && exit 0        # 훅은 빌드를 기다리지 않는다

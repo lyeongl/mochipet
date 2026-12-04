@@ -146,6 +146,16 @@ if args.contains("--selftest") {
     writeSession(tmp, ["done", "/", "", "shiba", "", "dog"]); let moved = stamp()
     try? fm.removeItem(at: tmp)
     precondition(kept == old && moved > old, "색을 바꿨는데 지난 시간이 돌아갔거나, 상태가 바뀌었는데 안 돌아감")
+    func said(_ type: String, _ message: String, at: String = "2026-12-04T01:44:36.364Z") -> String {
+        "{\"isSidechain\":false,\"type\":\"\(type)\",\"message\":\(message),\"timestamp\":\"\(at)\"}"
+    }
+    let ended = said("assistant", "{\"stop_reason\":\"end_turn\"}"), tool = said("assistant", "{\"stop_reason\":\"tool_use\"}")
+    let cut = said("user", "{\"content\":[{\"type\":\"text\",\"text\":\"[Request interrupted by user]\"}]}"), hooks = "{\"type\":\"system\",\"subtype\":\"stop_hook_summary\"}"
+    let began = Date(timeIntervalSince1970: 1_796_348_585), later = began + 3600      // 2026-12-04T01:43:05Z 와 그 한 시간 뒤
+    precondition(turnEnded([tool, ended, hooks].joined(separator: "\n"), since: began) == "done" && turnEnded(ended, since: later) == nil
+                 && turnEnded([ended, tool].joined(separator: "\n"), since: began) == nil && turnEnded([tool, cut].joined(separator: "\n"), since: began) == "idle"
+                 && turnEnded([ended, said("user", "{\"content\":\"다음 프롬프트\"}")].joined(separator: "\n"), since: began) == nil
+                 && turnEnded("깨진 줄\n" + hooks, since: began) == nil, "세션 기록에서 턴이 끝났는지 잘못 읽음")
     let t0 = Date(timeIntervalSince1970: 0), rs = ["idle", "done", "waiting", "working"].map { Row(id: $0, name: "a", state: $0, since: t0, kind: "", look: "", host: "") }
     precondition(ago(t0, now: t0 + 45) == "45초" && ago(t0, now: t0 + 125) == "2분" && ago(t0, now: t0 + 7300) == "2시간" && ago(t0, now: t0 - 5) == "0초"
                  && sorted(rs).map(\.state) == ["waiting", "working", "done", "idle"], "메뉴 막대 판의 지난 시간이나 줄 순서가 틀림")
@@ -291,6 +301,30 @@ func acknowledge(_ id: String) {
     writeSession(f, l)
 }
 
+// 세션 기록 파일의 끝 256KB. 기록은 수백 MB 가 되기도 해서 끝만 읽는다
+func tail(_ path: String) -> String? {
+    guard let h = FileHandle(forReadingAtPath: path) else { return nil }
+    defer { try? h.close() }
+    let size = (try? h.seekToEnd()) ?? 0
+    try? h.seek(toOffset: size > 262_144 ? size - 262_144 : 0)
+    return String(decoding: h.readDataToEndOfFile(), as: UTF8.self)
+}
+// 훅이 빠져서 working 으로 남은 세션을 세션 기록으로 바로잡는다 (Sessions.reconcile). 기록 끝(tail)의 마지막 대화 줄이
+// since(working 이 된 시각) 뒤의 턴 끝(end_turn)이면 "done", 사용자가 끊은 것이면 "idle", 아직 도는 중이면 nil.
+// 문서에 없는 형식이다 (Claude Code 2.1.330 에서 확인). 못 읽으면 nil 이라서 예전처럼 다음 훅을 기다린다
+func turnEnded(_ tail: String, since: Date) -> String? {
+    let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    for line in tail.split(separator: "\n").reversed() where line.contains("\"type\":\"assistant\"") || line.contains("\"type\":\"user\"") {
+        guard let j = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], j["isSidechain"] as? Bool != true,
+              let type = j["type"] as? String, type == "assistant" || type == "user" else { continue }
+        guard let at = (j["timestamp"] as? String).flatMap({ iso.date(from: $0) }), at > since, let m = j["message"] as? [String: Any] else { return nil }
+        if type == "assistant" { return m["stop_reason"] as? String == "end_turn" ? "done" : nil }
+        let said = (m["content"] as? [[String: Any]])?.first?["text"] as? String
+        return said?.hasPrefix("[Request interrupted by user") == true ? "idle" : nil
+    }
+    return nil
+}
+
 // Claude Desktop은 세션마다 파일 하나에 제목과 마지막으로 연 시각을 적어 둔다.
 // 문서에 없는 형식이다(4.23118.1 에서 확인). 못 읽으면 제목은 폴더 이름으로, 확인은 펫 클릭과 다음 프롬프트로만 된다.
 let desktopDir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
@@ -310,6 +344,7 @@ final class Sessions: NSObject {
     var names: [String: String] = [:]     // 자르지 않은 세션 이름. 판과 띄운 창의 목록이 쓴다
     var gone: [String: Int] = [:]         // 데스크톱 세션 파일이 연달아 안 보인 횟수
     var transcripts: [String: (path: String, at: Date, title: String?)] = [:]   // 터미널 세션의 기록 파일과 거기서 읽어 둔 제목
+    var checked: [String: Date] = [:]     // 턴이 끝났는지 읽어 본 기록 파일의 수정 시각 (reconcile)
     var front: (app: String?, since: Date) = (nil, .distantPast)   // 지금 맨 앞에 있는 앱과 그 앱이 앞으로 온 시각
     var desktop: [URL: (at: Date, title: String?, focused: Date, archived: Bool)] = [:]   // 읽어 둔 데스크톱 세션 파일. 파일이 바뀌면 다시 읽는다
     var deskFiles: [URL] = []             // 지난번에 읽어 둔 Claude Desktop 세션 파일 목록
@@ -327,12 +362,9 @@ final class Sessions: NSObject {
             transcripts[id] = (path, .distantPast, nil)
         }
         let t = transcripts[id]!, at = (try? fm.attributesOfItem(atPath: t.path))?[.modificationDate] as? Date ?? .distantPast
-        guard at != t.at, let h = FileHandle(forReadingAtPath: t.path) else { return t.title }
-        defer { try? h.close() }
-        let size = (try? h.seekToEnd()) ?? 0
-        try? h.seek(toOffset: size > 262_144 ? size - 262_144 : 0)
+        guard at != t.at, let end = tail(t.path) else { return t.title }
         var custom: String?, ai: String?
-        for line in String(decoding: h.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n") where line.contains("-title\"") {
+        for line in end.split(separator: "\n") where line.contains("-title\"") {
             guard let j = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
             if let c = j["customTitle"] as? String, !c.isEmpty { custom = c }
             if let a = j["aiTitle"] as? String, !a.isEmpty { ai = a }
@@ -340,6 +372,17 @@ final class Sessions: NSObject {
         let title = custom ?? ai ?? t.title      // 끝에서 못 찾았으면 전에 읽은 제목을 그대로 둔다
         transcripts[id] = (t.path, at, title)
         return title
+    }
+
+    // working 인 세션의 기록 파일이 10초 넘게 그대로면 끝을 읽어서, 턴이 이미 끝났으면 상태를 바로잡는다 (turnEnded).
+    // 10초를 기다리는 까닭은 제대로 도는 훅이 먼저 적게 하려는 것이다. 같은 기록은 한 번만 읽는다
+    func reconcile(_ id: String, _ l: [String]) {
+        guard l[0] == "working", l.count > 6, let f = file(id) else { return }
+        let at = (try? fm.attributesOfItem(atPath: l[6]))?[.modificationDate] as? Date ?? .distantPast
+        guard at != checked[id], Date().timeIntervalSince(at) > 10, let end = tail(l[6]) else { return }
+        checked[id] = at
+        guard let to = turnEnded(end, since: modified(f)), var now = readSession(f), now[0] == "working" else { return }
+        now[0] = to; writeSession(f, now)
     }
 
     // 데스크톱 세션 파일은 수백 KB 라서 바뀌었을 때만 다시 읽는다.
@@ -390,7 +433,7 @@ final class Sessions: NSObject {
             if v.kind != kind { v.kind = kind }
             shown[id] = l
         }
-        for (id, v) in pets where !ids.contains(id) { v.close(); pets[id] = nil; shown[id] = nil; titles[id] = nil; names[id] = nil; gone[id] = nil; transcripts[id] = nil }
+        for (id, v) in pets where !ids.contains(id) { v.close(); pets[id] = nil; shown[id] = nil; titles[id] = nil; names[id] = nil; gone[id] = nil; transcripts[id] = nil; checked[id] = nil }
         if pets.isEmpty { NSApp.terminate(nil) }
     }
 
@@ -405,6 +448,7 @@ final class Sessions: NSObject {
         if app != front.app { front = (app, Date()) }
         let claudeInFront = app == claudeApp
         for (id, l) in shown {
+            reconcile(id, l)
             guard let u = files.first(where: { $0.lastPathComponent == l[2] + ".json" }) else {
                 // 데스크톱에서 연 세션인데 그 파일이 없으면 세션을 지운 것이다. 쓰는 도중이라 잠깐 안 보이는 것일 수 있어서
                 // 다섯 번(10초) 연달아 없을 때 끈다. 폴더를 아예 못 읽었을 때(files 가 비었을 때)는 건드리지 않는다
